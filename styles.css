@@ -91,6 +91,27 @@ input:focus, textarea:focus, select:focus {
   background: rgba(5, 5, 11, 0.88);
 }
 
+/* ---------------- GPU-only: frosted-glass treatment ----------------
+   Applied only when app.js finds the browser is GPU-accelerated (adds
+   <html class="gpu">). Per-frame blur is smooth on a GPU but tanks software
+   renderers, so non-accelerated browsers keep the flat, blur-free version
+   above. Here we blur the trailer, lighten the scrim (blur now does the
+   readability work), and restore the panels' backdrop blur. */
+.gpu .bg-trailers iframe {
+  transform: translate(-50%, -50%) scale(1.12);
+  filter: blur(22px) brightness(0.85) saturate(1.15);
+}
+.gpu .bg-trailers::after {
+  background:
+    radial-gradient(120% 80% at 50% 0%, transparent 45%, rgba(4, 4, 10, 0.32) 100%),
+    linear-gradient(180deg, rgba(4, 4, 10, 0.12), rgba(4, 4, 10, 0.42));
+}
+.gpu .search input { backdrop-filter: blur(12px); }
+.gpu .chip { backdrop-filter: blur(8px); }
+.gpu .list-wrap { backdrop-filter: blur(14px); }
+.gpu .btn { backdrop-filter: blur(8px); }
+.gpu .modal-overlay { backdrop-filter: blur(6px); }
+
 /* ---------------- Landing layout ---------------- */
 .landing {
   position: relative;

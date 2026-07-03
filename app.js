@@ -103,6 +103,38 @@ const el = (tag, attrs = {}, ...children) => {
 }
 
 /* ============================================================
+   GPU detection → opt into blur
+   ------------------------------------------------------------
+   Blurring the *moving* trailer (and the panels' backdrop) is recomputed every
+   frame: buttery on a GPU, but a software renderer (GPU acceleration off) can't
+   keep up and the whole page lags. So the default stylesheet ships blur-free,
+   and we add `<html class="gpu">` only when the browser looks hardware-
+   accelerated — that's the single switch the `.gpu` CSS rules hang off.
+
+   We read WebGL's unmasked renderer: Chrome with acceleration disabled reports
+   "SwiftShader", other software stacks report llvmpipe / "basic render", etc.
+   Anything that isn't a known software renderer is treated as accelerated.
+   ============================================================ */
+function isGpuAccelerated() {
+  try {
+    const canvas = document.createElement('canvas')
+    const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl')
+    if (!gl) return false // no WebGL at all → assume no acceleration, stay blur-free
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info')
+    const renderer = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)).toLowerCase() : ''
+    // Known software renderers mean acceleration is off. An empty string (some
+    // privacy setups hide it) falls through to "accelerated" — rare, and those
+    // browsers almost always do have a GPU.
+    return !/swiftshader|software|llvmpipe|basic render|basic-render|microsoft basic|apple software/.test(renderer)
+  } catch {
+    return false
+  }
+}
+function applyGpuClass() {
+  document.documentElement.classList.toggle('gpu', isGpuAccelerated())
+}
+
+/* ============================================================
    YouTube helpers
    ============================================================ */
 function youTubeId(url) {
@@ -1507,5 +1539,6 @@ $('#releasedToggle').addEventListener('click', () => {
   render()
 })
 
+applyGpuClass() // enable the blur/glass treatment only on GPU-accelerated browsers
 reload()
 fetchSettings().then(startMainAudio)
