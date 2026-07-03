@@ -342,6 +342,163 @@ input:focus, textarea:focus, select:focus {
 .btn-danger { color: var(--danger); }
 .btn-ghost { background: transparent; }
 
+/* ---------------- Page tabs (Games / Play Order) ---------------- */
+.tabs {
+  position: fixed;
+  top: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  gap: 0.3rem;
+  padding: 0.3rem;
+  background: var(--panel);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+}
+.tab {
+  border-radius: 999px;
+  padding: 0.5rem 1.1rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--muted);
+  transition: all 0.15s ease;
+}
+.tab:hover { color: var(--text); }
+.tab.active { background: var(--accent); color: #fff; }
+
+/* ---------------- Play Order page ---------------- */
+.playlist-page {
+  position: relative;
+  z-index: 1;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 6vh 2rem 6rem;
+}
+.pl-subtitle {
+  text-align: center;
+  color: var(--muted);
+  margin: -0.8rem 0 1.8rem;
+  font-size: 1.05rem;
+}
+.pl-actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.6rem;
+  margin-bottom: 2rem;
+}
+.pl-actions:empty { display: none; }
+
+.pl-group { margin-bottom: 2.2rem; }
+.pl-group-head {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-bottom: 0.9rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
+.pl-group-title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+.pl-cat-controls { display: flex; gap: 0.25rem; }
+.pl-cat-btn {
+  width: 28px; height: 28px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 0.8rem;
+  transition: all 0.15s ease;
+}
+.pl-cat-btn:hover:not(:disabled) { color: var(--text); border-color: rgba(255, 255, 255, 0.25); }
+.pl-cat-btn:disabled { opacity: 0.3; cursor: default; }
+
+.pl-list { display: flex; flex-direction: column; gap: 0.7rem; }
+
+.pl-row {
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  padding: 0.9rem 1.1rem;
+  background: var(--panel);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+.pl-row:hover { background: rgba(124, 92, 255, 0.1); border-color: rgba(124, 92, 255, 0.4); }
+.pl-row.dragging { opacity: 0.5; border-color: var(--accent); }
+
+.pl-num {
+  flex: none;
+  width: 2.4rem;
+  text-align: center;
+  font-size: 1.8rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--accent-2);
+  font-variant-numeric: tabular-nums;
+}
+.pl-thumb {
+  flex: none;
+  width: 160px; height: 90px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #16161f;
+}
+.pl-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.pl-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.pl-title {
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pl-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 0.8rem; color: var(--muted); }
+.pl-genre { font-size: 0.9rem; }
+.pl-date { font-size: 0.9rem; white-space: nowrap; }
+
+.pl-edit {
+  flex: none;
+  color: var(--muted);
+  opacity: 0;
+  padding: 0.3rem 0.5rem;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+.pl-row:hover .pl-edit { opacity: 1; }
+.pl-edit:hover { color: var(--accent-2); }
+.pl-handle {
+  flex: none;
+  color: var(--muted);
+  font-size: 1.1rem;
+  letter-spacing: -2px;
+  cursor: grab;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  user-select: none;
+}
+.pl-row:hover .pl-handle { opacity: 0.7; }
+
+.pl-empty-drop {
+  padding: 1.4rem;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.9rem;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+}
+
 /* ---------------- Modal ---------------- */
 .modal-overlay {
   position: fixed;

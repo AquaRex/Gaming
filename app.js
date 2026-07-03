@@ -54,6 +54,13 @@ const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
 // ---- App state ----
 const state = {
   games: [],
+  // The play-order list (separate `playlist` table) and its ordered category
+  // names. Grouped, drag-to-reorder, shown on the "Play Order" tab.
+  playlist: [],
+  playlistCategories: [], // ordered category names (from settings)
+  playlistLoading: true,
+  playlistError: null,
+  view: 'games', // 'games' | 'playlist'
   query: '',
   activeTags: [],
   activeGenres: [],
@@ -309,6 +316,42 @@ async function deleteGame(id) {
   const { error } = await db.from('games').delete().eq('id', id)
   if (error) throw error
 }
+
+// ---- Play-order list (separate `playlist` table) ----
+// Same game-like columns as `games` (no slug), plus `category` + `position`.
+async function fetchPlaylist() {
+  const { data, error } = await db.from('playlist').select('*').order('position', { ascending: true })
+  if (error) throw error
+  return data || []
+}
+async function createPlaylistItem(values) {
+  const { error } = await db.from('playlist').insert(values)
+  if (error) throw error
+}
+async function updatePlaylistItem(id, values) {
+  const { error } = await db.from('playlist').update(values).eq('id', id)
+  if (error) throw error
+}
+async function deletePlaylistItem(id) {
+  const { error } = await db.from('playlist').delete().eq('id', id)
+  if (error) throw error
+}
+// Persist a reorder: rows is [{ id, category, position }] for the changed items.
+// Per-row UPDATEs (not a partial upsert, which would fail the NOT NULL title on
+// the INSERT branch). Small list, only changed rows — this stays cheap.
+async function savePlaylistPositions(rows) {
+  if (!rows.length) return
+  const results = await Promise.all(
+    rows.map((r) => db.from('playlist').update({ category: r.category, position: r.position }).eq('id', r.id))
+  )
+  const failed = results.find((r) => r.error)
+  if (failed) throw failed.error
+}
+// The ordered category names live in the shared settings row.
+async function savePlaylistCategories(names) {
+  state.playlistCategories = names
+  await saveSettings({ playlist_categories: names })
+}
 // Settings live in a single-row `settings` table (id = 1) so they're shared
 // across everyone, not just one browser. Falls back to DEFAULT_SETTINGS.
 async function fetchSettings() {
@@ -316,6 +359,9 @@ async function fetchSettings() {
     const { data } = await db.from('settings').select('*').eq('id', 1).maybeSingle()
     if (data) {
       state.settings = { main_audio_tracks: normalizeAudioTracks(data) }
+      state.playlistCategories = Array.isArray(data.playlist_categories)
+        ? data.playlist_categories.map(String)
+        : []
     }
   } catch {
     /* table missing or offline — keep defaults */
@@ -897,10 +943,312 @@ function renderRows() {
 
 function render() {
   renderTopControls()
+  renderNav()
   renderFilters()
   renderReleasedToggle()
   renderLegend()
   renderRows()
+  // Keep the play-order page's admin controls in sync (e.g. after logging in).
+  if (state.view === 'playlist') renderPlaylistPage()
+}
+
+/* ============================================================
+   Play Order page — a separate view of a hand-ordered play list,
+   grouped under custom categories, reordered by drag-and-drop.
+   Entries are the same game-like elements as the catalog, so they
+   reuse the add/edit form and the fullscreen detail view.
+   ============================================================ */
+
+// Two tabs: the catalog ("Games") and this play-order list.
+function renderNav() {
+  const host = $('#tabs')
+  if (!host) return
+  host.innerHTML = ''
+  const tab = (label, view) =>
+    el('button', {
+      class: `tab ${state.view === view ? 'active' : ''}`,
+      onclick: () => setView(view),
+    }, label)
+  host.append(tab('Games', 'games'), tab('Play Order', 'playlist'))
+}
+
+function setView(view) {
+  state.view = view
+  $('#landing').classList.toggle('hidden', view !== 'games')
+  $('#playlistPage').classList.toggle('hidden', view !== 'playlist')
+  renderNav()
+  if (view === 'playlist') renderPlaylistPage()
+}
+
+// Group the flat item list by category. Categories render in the saved order
+// (state.playlistCategories); any category present on an item but not yet in
+// that list is appended (and later persisted). Items with no category fall into
+// a trailing "Ungrouped" bucket. In admin mode, saved-but-empty categories are
+// shown too (so you can drop games into them).
+function playlistGroups() {
+  const items = [...state.playlist].sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+  const order = [...state.playlistCategories]
+  for (const it of items) {
+    const c = it.category || ''
+    if (c && !order.includes(c)) order.push(c)
+  }
+  const groups = []
+  for (const name of order) {
+    const list = items.filter((i) => (i.category || '') === name)
+    if (list.length || state.isAdmin) groups.push({ name, items: list })
+  }
+  const ungrouped = items.filter((i) => !i.category)
+  if (ungrouped.length) groups.push({ name: '', items: ungrouped })
+  return groups
+}
+
+// The admin action bar above the groups + the groups themselves.
+function renderPlaylistPage() {
+  const actions = $('#plActions')
+  if (actions) {
+    actions.innerHTML = ''
+    if (state.isAdmin) {
+      actions.append(
+        el('button', { class: 'btn btn-primary', onclick: () => openPlaylistForm(null) }, '+ Add game'),
+        el('button', { class: 'btn btn-ghost', onclick: addPlaylistCategory }, '+ Add category'),
+      )
+    }
+  }
+  renderPlaylistGroups()
+}
+
+async function addPlaylistCategory() {
+  const name = (prompt('New category name:') || '').trim()
+  if (!name) return
+  if (state.playlistCategories.includes(name)) return
+  try {
+    await savePlaylistCategories([...state.playlistCategories, name])
+    renderPlaylistGroups()
+  } catch (e) {
+    alert(`Couldn't save category: ${e.message}`)
+  }
+}
+
+function renderPlaylistGroups() {
+  const host = $('#playlistGroups')
+  if (!host) return
+  host.innerHTML = ''
+
+  if (state.playlistLoading) { host.append(el('div', { class: 'empty' }, 'Loading…')); return }
+  if (state.playlistError) { host.append(el('div', { class: 'empty' }, `Error: ${state.playlistError}`)); return }
+
+  const groups = playlistGroups()
+  if (!groups.length) {
+    host.append(el('div', { class: 'empty' },
+      state.isAdmin
+        ? 'No games yet. Click “+ Add game” to build the play list.'
+        : 'Nothing here yet.'))
+    return
+  }
+
+  let number = 0
+  groups.forEach((group, gi) => {
+    number = renderPlaylistGroup(host, group, gi, groups.length, number)
+  })
+}
+
+// Render one category and its rows; returns the running (global) number so the
+// next group continues the count, reflecting the overall play order.
+function renderPlaylistGroup(host, group, groupIndex, groupCount, startNumber) {
+  const head = el('div', { class: 'pl-group-head' },
+    el('h2', { class: 'pl-group-title' }, group.name || 'Ungrouped'))
+
+  // Admin controls for a named category: move up/down in order, rename, delete.
+  if (state.isAdmin && group.name) {
+    const idx = state.playlistCategories.indexOf(group.name)
+    head.append(el('div', { class: 'pl-cat-controls' },
+      el('button', { class: 'pl-cat-btn', title: 'Move up', disabled: idx <= 0 ? '' : null,
+        onclick: () => moveCategory(group.name, -1) }, '▲'),
+      el('button', { class: 'pl-cat-btn', title: 'Move down',
+        disabled: idx < 0 || idx >= state.playlistCategories.length - 1 ? '' : null,
+        onclick: () => moveCategory(group.name, 1) }, '▼'),
+      el('button', { class: 'pl-cat-btn', title: 'Rename', onclick: () => renameCategory(group.name) }, '✎'),
+      el('button', { class: 'pl-cat-btn', title: group.items.length ? 'Remove all games first' : 'Delete category',
+        disabled: group.items.length ? '' : null, onclick: () => deleteCategory(group.name) }, '×')))
+  }
+
+  const list = el('div', { class: 'pl-list' })
+  list.dataset.category = group.name
+  let number = startNumber
+  for (const item of group.items) {
+    number += 1
+    list.append(renderPlaylistRow(item, number))
+  }
+  if (!group.items.length) {
+    list.append(el('div', { class: 'pl-empty-drop' }, 'Drop games here'))
+  }
+  if (state.isAdmin) enablePlaylistDrop(list)
+
+  host.append(el('section', { class: 'pl-group' }, head, list))
+  return number
+}
+
+function renderPlaylistRow(item, number) {
+  const thumb = (item.images && item.images[0]) || thumbnailUrl(item.trailer_url) || null
+  const meta = el('div', { class: 'pl-meta' },
+    item.genre ? el('span', { class: 'pl-genre' }, item.genre) : null,
+    platformIconsCell(item),
+    el('span', { class: 'pl-date' }, formatReleaseDate(item.release_date, item.release_precision)))
+
+  const row = el('div', {
+    class: 'pl-row',
+    draggable: state.isAdmin ? 'true' : null,
+    onclick: () => { if (!plDragEl) openDetail(item) },
+  },
+    el('div', { class: 'pl-num' }, String(number)),
+    el('div', { class: 'pl-thumb' }, thumb ? el('img', { src: thumb, alt: '' }) : null),
+    el('div', { class: 'pl-info' },
+      el('div', { class: 'pl-title' }, item.title),
+      meta),
+    state.isAdmin
+      ? el('button', { class: 'pl-edit', title: 'Edit', onclick: (e) => { e.stopPropagation(); openPlaylistForm(item) } }, '✎')
+      : null,
+    state.isAdmin ? el('span', { class: 'pl-handle', title: 'Drag to reorder', 'aria-hidden': 'true' }, '⋮⋮') : null,
+  )
+  row.dataset.id = item.id
+
+  if (state.isAdmin) {
+    row.addEventListener('dragstart', (e) => {
+      plDragEl = row
+      row.classList.add('dragging')
+      e.dataTransfer.effectAllowed = 'move'
+      try { e.dataTransfer.setData('text/plain', item.id) } catch { /* Safari */ }
+    })
+    row.addEventListener('dragend', () => {
+      row.classList.remove('dragging')
+      plDragEl = null
+      commitPlaylistOrderFromDom()
+    })
+  }
+  return row
+}
+
+// ---- Drag-and-drop reordering ----------------------------------------------
+// A single dragged row is moved live in the DOM (across groups too); on drop we
+// read the resulting DOM order back into positions + categories and persist.
+let plDragEl = null
+
+function enablePlaylistDrop(list) {
+  list.addEventListener('dragover', (e) => {
+    if (!plDragEl) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'move'
+    const after = dragAfterElement(list, e.clientY)
+    const anchor = list.querySelector('.pl-empty-drop')
+    if (after == null) list.insertBefore(plDragEl, anchor)
+    else list.insertBefore(plDragEl, after)
+  })
+}
+
+// The row that the cursor is currently above the midpoint of (insert before it).
+function dragAfterElement(list, y) {
+  const rows = [...list.querySelectorAll('.pl-row:not(.dragging)')]
+  let closest = { offset: Number.NEGATIVE_INFINITY, el: null }
+  for (const child of rows) {
+    const box = child.getBoundingClientRect()
+    const offset = y - box.top - box.height / 2
+    if (offset < 0 && offset > closest.offset) closest = { offset, el: child }
+  }
+  return closest.el
+}
+
+// Read the current DOM order into new category + position values, persist the
+// rows that changed, then re-render so numbering/grouping is clean.
+async function commitPlaylistOrderFromDom() {
+  const host = $('#playlistGroups')
+  if (!host) return
+  const byId = new Map(state.playlist.map((i) => [i.id, i]))
+  const changed = []
+  let pos = 0
+  host.querySelectorAll('.pl-list').forEach((list) => {
+    const category = list.dataset.category || ''
+    list.querySelectorAll('.pl-row').forEach((rowEl) => {
+      const item = byId.get(rowEl.dataset.id)
+      if (!item) return
+      if (item.position !== pos || (item.category || '') !== category) {
+        item.position = pos
+        item.category = category
+        changed.push({ id: item.id, category, position: pos })
+      }
+      pos += 1
+    })
+  })
+  renderPlaylistGroups()
+  if (changed.length) {
+    try { await savePlaylistPositions(changed) } catch (e) { alert(`Couldn't save order: ${e.message}`) }
+  }
+}
+
+// ---- Category management (admin) -------------------------------------------
+async function moveCategory(name, dir) {
+  const order = [...state.playlistCategories]
+  const i = order.indexOf(name)
+  const j = i + dir
+  if (i < 0 || j < 0 || j >= order.length) return
+  ;[order[i], order[j]] = [order[j], order[i]]
+  try {
+    await savePlaylistCategories(order)
+    renderPlaylistGroups()
+  } catch (e) {
+    alert(`Couldn't reorder categories: ${e.message}`)
+  }
+}
+
+async function renameCategory(name) {
+  const next = (prompt('Rename category:', name) || '').trim()
+  if (!next || next === name) return
+  const order = state.playlistCategories.map((c) => (c === name ? next : c))
+  // Merge if the new name already exists elsewhere.
+  const deduped = [...new Set(order)]
+  const affected = state.playlist.filter((i) => (i.category || '') === name)
+  try {
+    await savePlaylistCategories(deduped)
+    await Promise.all(affected.map((i) => updatePlaylistItem(i.id, { category: next })))
+    affected.forEach((i) => { i.category = next })
+    renderPlaylistGroups()
+  } catch (e) {
+    alert(`Couldn't rename category: ${e.message}`)
+  }
+}
+
+async function deleteCategory(name) {
+  // Guarded by a disabled button while non-empty, but re-check to be safe.
+  if (state.playlist.some((i) => (i.category || '') === name)) return
+  try {
+    await savePlaylistCategories(state.playlistCategories.filter((c) => c !== name))
+    renderPlaylistGroups()
+  } catch (e) {
+    alert(`Couldn't delete category: ${e.message}`)
+  }
+}
+
+// The next position value for a new item — appended after everything.
+function nextPlaylistPosition() {
+  return state.playlist.reduce((max, i) => Math.max(max, i.position ?? 0), -1) + 1
+}
+
+function openPlaylistForm(item) {
+  const defaultCategory = state.playlistCategories[0] || ''
+  openGameForm(item, { mode: 'playlist', defaultCategory })
+}
+
+async function reloadPlaylist() {
+  state.playlistLoading = true
+  state.playlistError = null
+  if (state.view === 'playlist') renderPlaylistGroups()
+  try {
+    state.playlist = await fetchPlaylist()
+  } catch (e) {
+    state.playlistError = e.message
+  } finally {
+    state.playlistLoading = false
+    if (state.view === 'playlist') renderPlaylistGroups()
+  }
 }
 
 /* ============================================================
@@ -1159,8 +1507,11 @@ function openSettings() {
   })
 }
 
-function openGameForm(game) {
+function openGameForm(game, opts = {}) {
   const isEdit = Boolean(game)
+  // Playlist mode reuses this whole form (catalog search, manual title + image,
+  // etc.) but targets the `playlist` table and adds a Category field.
+  const isPlaylist = opts.mode === 'playlist'
   const rel = game ? releaseToForm(game.release_date, game.release_precision) : { precision: 'unknown', year: '', month: '', day: '' }
   let images = game ? [...(game.images || [])] : []
   // Normalize any legacy platform names to the current selectable set so editing
@@ -1177,6 +1528,24 @@ function openGameForm(game) {
       trailer: el('input', { value: game?.trailer_url || '', placeholder: 'https://youtu.be/…' }),
     }
     f.description.value = game?.description || ''
+
+    // Category field (playlist mode only): a free-text input backed by a
+    // datalist of existing categories, so you can pick one or type a new name.
+    const catNames = [...new Set([
+      ...state.playlistCategories,
+      ...state.playlist.map((i) => i.category).filter(Boolean),
+    ])]
+    const categoryListId = 'plCategoryOptions'
+    const categoryInput = el('input', {
+      value: game?.category ?? opts.defaultCategory ?? '',
+      placeholder: 'e.g. Up Next',
+      list: categoryListId,
+    })
+    const categoryField = isPlaylist
+      ? field('Category',
+          categoryInput,
+          el('datalist', { id: categoryListId }, ...catNames.map((n) => el('option', { value: n }))))
+      : '' // empty text node — modal.append stringifies null, so avoid it
 
     // Release date controls
     const precision = el('select', {}, ...PRECISIONS.map((p) =>
@@ -1406,7 +1775,7 @@ function openGameForm(game) {
     const errorText = el('div', { class: 'error-text hidden' })
     const showError = (msg) => { errorText.textContent = msg; errorText.classList.remove('hidden') }
 
-    const saveBtn = el('button', { class: 'btn btn-primary' }, isEdit ? 'Save' : 'Add game')
+    const saveBtn = el('button', { class: 'btn btn-primary' }, isEdit ? 'Save' : (isPlaylist ? 'Add to list' : 'Add game'))
     saveBtn.addEventListener('click', async () => {
       if (!f.title.value.trim()) return showError('Title is required.')
       if (f.trailer.value && !youTubeId(f.trailer.value)) return showError('That trailer URL doesn’t look like a YouTube link.')
@@ -1429,10 +1798,28 @@ function openGameForm(game) {
         ...buildReleaseDate({ precision: precision.value, year: year.value, month: month.value, day: day.value }),
       }
       try {
-        if (isEdit) await updateGame(game.id, payload)
-        else await createGame(payload)
-        close()
-        await reload()
+        if (isPlaylist) {
+          const category = categoryInput.value.trim()
+          if (isEdit) {
+            await updatePlaylistItem(game.id, { ...payload, category })
+          } else {
+            await createPlaylistItem({ ...payload, category, position: nextPlaylistPosition() })
+          }
+          // Remember a freshly-typed category so it keeps its place in the order.
+          if (category && !state.playlistCategories.includes(category)) {
+            await savePlaylistCategories([...state.playlistCategories, category])
+          }
+          close()
+          await reloadPlaylist()
+        } else if (isEdit) {
+          await updateGame(game.id, payload)
+          close()
+          await reload()
+        } else {
+          await createGame(payload)
+          close()
+          await reload()
+        }
       } catch (err) {
         showError(err.message)
         saveBtn.disabled = false
@@ -1442,15 +1829,15 @@ function openGameForm(game) {
     const deleteBtn = isEdit
       ? el('button', { class: 'btn btn-danger', onclick: async () => {
           if (!confirm(`Delete "${game.title}"?`)) return
-          await deleteGame(game.id)
-          close()
-          await reload()
+          if (isPlaylist) { await deletePlaylistItem(game.id); close(); await reloadPlaylist() }
+          else { await deleteGame(game.id); close(); await reload() }
         } }, 'Delete')
       : el('span')
 
     modal.append(
-      el('h2', {}, isEdit ? 'Edit game' : 'Add game'),
+      el('h2', {}, isEdit ? (isPlaylist ? 'Edit play-list game' : 'Edit game') : (isPlaylist ? 'Add game to play list' : 'Add game')),
       field('Title *', el('div', { class: 'title-field' }, f.title, titleSuggest), descNote),
+      categoryField,
       field('Genre', f.genre),
       field('Tags (comma separated)', f.tags, tagSuggest),
       field('Platforms', platformChips, storeLinksWrap),
@@ -1508,4 +1895,9 @@ $('#releasedToggle').addEventListener('click', () => {
 })
 
 reload()
-fetchSettings().then(startMainAudio)
+reloadPlaylist()
+fetchSettings().then(() => {
+  startMainAudio()
+  // Category order arrives with settings; refresh the play page if it's showing.
+  if (state.view === 'playlist') renderPlaylistGroups()
+})

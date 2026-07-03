@@ -15,6 +15,9 @@
     <!-- Admin / login controls (filled in by app.js) -->
     <div class="top-controls" id="topControls"></div>
 
+    <!-- Page tabs: Games catalog vs. Play Order list (filled in by app.js) -->
+    <nav class="tabs" id="tabs"></nav>
+
     <!-- The list view -->
     <main class="landing" id="landing">
       <h1 class="brand">Gaming</h1>
@@ -30,6 +33,14 @@
         <div class="legend" id="legend"></div>
         <div id="rows"></div>
       </div>
+    </main>
+
+    <!-- The play-order view (hidden until its tab is selected) -->
+    <main class="playlist-page hidden" id="playlistPage">
+      <h1 class="brand">Game Plan</h1>
+      <p class="pl-subtitle"></p>
+      <div class="pl-actions" id="plActions"></div>
+      <div class="pl-groups" id="playlistGroups"></div>
     </main>
 
     <!-- Fullscreen game view (hidden until a game is clicked) -->

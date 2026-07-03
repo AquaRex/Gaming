@@ -48,6 +48,47 @@ create policy "public update" on public.games for update using (true) with check
 create policy "public delete" on public.games for delete using (true);
 
 -- ============================================================
+-- Play-order list — "the games we'll play, in order".
+-- Same game-like shape as `games` (so entries render/edit identically),
+-- but standalone (a separate page/collection) with two extra fields:
+--   category  — a free-text group heading (e.g. "Up Next", "On Deck").
+--   position  — global ordering; rows render grouped by category, and
+--               within a category sorted by position ascending.
+-- Drag-and-drop in the app rewrites `position` (and `category` when a
+-- row is dragged into another group).
+-- ============================================================
+create table if not exists public.playlist (
+  id            uuid primary key default gen_random_uuid(),
+  title         text not null,
+  category      text not null default '',
+  position      double precision not null default 0,
+  genre         text,
+  tags          text[] not null default '{}',
+  platforms     text[] not null default '{}',
+  description   text,
+  release_date      date,
+  release_precision text not null default 'unknown',
+  trailer_url   text,
+  images        text[] not null default '{}',
+  store_links   jsonb not null default '{}'::jsonb,
+  created_at    timestamptz not null default now()
+);
+
+create index if not exists playlist_position_idx on public.playlist (position asc);
+
+alter table public.playlist enable row level security;
+
+drop policy if exists "playlist read"   on public.playlist;
+drop policy if exists "playlist insert" on public.playlist;
+drop policy if exists "playlist update" on public.playlist;
+drop policy if exists "playlist delete" on public.playlist;
+
+create policy "playlist read"   on public.playlist for select using (true);
+create policy "playlist insert" on public.playlist for insert with check (true);
+create policy "playlist update" on public.playlist for update using (true) with check (true);
+create policy "playlist delete" on public.playlist for delete using (true);
+
+-- ============================================================
 -- Site settings — a single shared row (id = 1) editable from the
 -- in-app Settings tab. Only the chosen landing-page audio video is
 -- shared here; volume is per-person and lives in the browser, not the DB.
@@ -59,6 +100,9 @@ create table if not exists public.settings (
   -- List of landing-page audio tracks, each {"url": "...", "volume": 0-100}.
   -- One is chosen at random to play as the soundtrack.
   main_audio_tracks jsonb not null default '[]'::jsonb,
+  -- Ordered list of play-order category names (strings). Controls the group
+  -- order on the Play Order page and lets an empty category be created.
+  playlist_categories jsonb not null default '[]'::jsonb,
   updated_at        timestamptz not null default now(),
   constraint settings_single_row check (id = 1)
 );
@@ -68,6 +112,9 @@ alter table public.settings add column if not exists main_audio_volume integer n
 
 -- For databases created before the multi-track audio list.
 alter table public.settings add column if not exists main_audio_tracks jsonb not null default '[]'::jsonb;
+
+-- For databases created before the Play Order page.
+alter table public.settings add column if not exists playlist_categories jsonb not null default '[]'::jsonb;
 
 insert into public.settings (id) values (1) on conflict (id) do nothing;
 
